@@ -1,0 +1,37 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build FuelLog-India.exe
+        run: |
+          python -m PyInstaller --onefile --name "FuelLog-India" `
+            --add-data "index.html;." `
+            --add-data "styles.css;." `
+            --add-data "app.js;." `
+            server.py
+
+      - name: Upload FuelLog-India.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FuelLog-India-Windows-EXE
+          path: dist/FuelLog-India.exe
+          retention-days: 30

@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FuelLog India — Truck Mileage, Box Fuel &amp; Handwritten Log Reader</title>
+  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Tesseract.js for offline printed receipt OCR -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="logo-mark" aria-hidden="true">₹</div>
+        <div>
+          <h1>FuelLog <span class="badge">CG · India</span></h1>
+          <p class="subtitle">Truck mileage (km/L), box fuel &amp; handwritten register scanner</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="sync-pill" id="syncPill" title="Storage mode">Local Browser</span>
+        <label class="city-picker" title="Reference city for default Indian fuel rates">
+          <span>City</span>
+          <select id="citySelect" aria-label="Select Indian city for reference rates"></select>
+        </label>
+        <button id="aiSettingsBtn" class="btn btn-secondary" type="button">⚙️ AI Key</button>
+        <button id="exportCsvBtn" class="btn btn-secondary" type="button">Export CSV</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Petrol Pump Page Switcher (each pump has its own webpage URL: #pump/<name>) -->
+  <nav class="pump-nav" aria-label="Petrol pump pages">
+    <div class="container pump-nav-inner">
+      <div class="pump-tabs" id="pumpTabs"></div>
+      <button id="addPumpBtn" class="btn btn-secondary btn-sm" type="button">+ New Pump</button>
+    </div>
+  </nav>
+
+  <main class="container main-grid">
+    <!-- Active Pump Banner (shown when viewing a single petrol pump webpage) -->
+    <section class="pump-banner hidden" id="activePumpBanner">
+      <div>
+        <span class="pump-banner-kicker">Petrol Pump Page</span>
+        <h2 id="activePumpTitle">Naman PP</h2>
+        <p class="muted" id="activePumpMeta">0 entries · Direct link: <code id="activePumpUrl"></code></p>
+      </div>
+      <div class="pump-banner-totals">
+        <div class="banner-stat">
+          <span>Complete Total Litres</span>
+          <strong id="activePumpLitres">0.00 L</strong>
+        </div>
+        <div class="banner-stat">
+          <span>Complete Total Amount</span>
+          <strong id="activePumpAmount">₹0.00</strong>
+        </div>
+        <div class="banner-stat">
+          <span>Avg Rate</span>
+          <strong id="activePumpRate">₹0.00/L</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Summary Row -->
+    <section class="kpi-grid" aria-label="Fuel purchase summary">
+      <article class="kpi-card">
+        <span class="kpi-label">Complete Total Amount</span>
+        <strong class="kpi-value" id="kpiTotalSpend">₹0.00</strong>
+        <span class="kpi-meta" id="kpiEntryCount">0.00 L · 0 purchases</span>
+      </article>
+      <article class="kpi-card kpi-total-ltr">
+        <span class="kpi-label">Complete Total Litres</span>
+        <strong class="kpi-value" id="kpiTotalLitres">0.00 L</strong>
+        <span class="kpi-meta" id="kpiAvgRateMeta">Avg ₹0.00/L</span>
+      </article>
+      <article class="kpi-card kpi-diesel">
+        <span class="kpi-label">Diesel (HSD)</span>
+        <strong class="kpi-value" id="kpiDieselSpend">₹0.00</strong>
+        <span class="kpi-meta" id="kpiDieselLitres">0.00 L</span>
+      </article>
+      <article class="kpi-card kpi-petrol">
+        <span class="kpi-label">Petrol (MS)</span>
+        <strong class="kpi-value" id="kpiPetrolSpend">₹0.00</strong>
+        <span class="kpi-meta" id="kpiPetrolLitres">0.00 L</span>
+      </article>
+      <article class="kpi-card kpi-fleet">
+        <span class="kpi-label">Fleet Avg Mileage</span>
+        <strong class="kpi-value" id="kpiFleetAvg">—</strong>
+        <span class="kpi-meta" id="kpiRefHint">Raipur (CG): ₹108.50 / ₹101.45</span>
+      </article>
+      <article class="kpi-card kpi-box">
+        <span class="kpi-label">Fuel in Boxes</span>
+        <strong class="kpi-value" id="kpiBoxLitres">0.00 L</strong>
+        <span class="kpi-meta" id="kpiBoxSpend">₹0.00 · 0 boxes</span>
+      </article>
+    </section>
+
+    <!-- Petrol Pump-wise Complete Summary (shown on All Pumps page) -->
+    <section class="card table-card pump-summary-card" id="pumpSummarySection">
+      <div class="table-header">
+        <div>
+          <h2>⛽ Petrol Pump-wise Complete Totals</h2>
+          <p class="muted">Click any petrol pump to open its own dedicated webpage with logs, truck averages, and box fuel.</p>
+        </div>
+        <span class="hint-pill" id="pumpCountBadge">0 pumps</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Petrol Pump</th>
+              <th class="num">Entries</th>
+              <th class="num">Diesel (L)</th>
+              <th class="num">Diesel (₹)</th>
+              <th class="num">Petrol (L)</th>
+              <th class="num">Petrol (₹)</th>
+              <th class="num">Box Fuel (L)</th>
+              <th class="num">Total Litres (L)</th>
+              <th class="num">Total Amount (₹)</th>
+              <th class="num">Avg Rate</th>
+              <th class="center">Page</th>
+            </tr>
+          </thead>
+          <tbody id="pumpSummaryBody"></tbody>
+          <tfoot id="pumpSummaryFoot"></tfoot>
+        </table>
+      </div>
+      <div id="pumpSummaryEmpty" class="empty-state">
+        <p>No petrol pumps logged yet. Upload a register page or save an entry to create pump pages automatically.</p>
+      </div>
+    </section>
+
+    <!-- Handwritten Logbook Multi-Row Scanner -->
+    <section class="card register-card" id="registerCard">
+      <div class="card-header register-header">
+        <div>
+          <h2>📓 Scan Handwritten Logbook Page (Bulk Entry)</h2>
+          <p class="muted">Trained for the <strong>Amt | GNO | Ltr | Date | KM | Avg</strong> register format — handles ditto dates (<code>—||—</code>), <code>=</code> decimals (<code>171=81</code>), skips <code>Balce</code>/totals, and treats <code>Petl/Diesel</code> in GNO as <strong>Fuel in Box</strong>.</p>
+        </div>
+        <div class="register-actions">
+          <label class="btn btn-primary file-btn" for="registerInput">Upload Register Photo</label>
+          <input id="registerInput" class="sr-only" type="file" accept="image/*" />
+        </div>
+      </div>
+
+      <div id="registerStatus" class="ocr-status hidden" role="status" aria-live="polite">
+        <div class="status-row">
+          <span id="registerStatusText">Reading handwritten page with AI...</span>
+          <span class="spinner" aria-hidden="true"></span>
+        </div>
+      </div>
+
+      <div id="registerReviewWrap" class="hidden">
+        <div class="review-toolbar">
+          <div class="review-meta">
+            <label class="inline-field">
+              <span>Pump / Station:</span>
+              <input id="registerStationInput" type="text" placeholder="e.g. Naman PP" />
+            </label>
+            <span class="muted" id="registerRowSummary">0 rows detected</span>
+          </div>
+          <div class="review-btns">
+            <button id="toggleAllRowsBtn" class="btn btn-secondary" type="button">Uncheck All</button>
+            <button id="importRowsBtn" class="btn btn-primary" type="button">Save Selected Entries</button>
+            <button id="cancelReviewBtn" class="btn btn-danger-ghost" type="button">Discard</button>
+          </div>
+        </div>
+
+        <div class="table-wrap review-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="center">✓</th>
+                <th>Date</th>
+                <th>Type</th>
+                <th>Fuel</th>
+                <th>GNO / Box Label</th>
+                <th class="num">Amt (₹)</th>
+                <th class="num">Ltr</th>
+                <th class="num">Rate</th>
+                <th class="num">KM (Odo)</th>
+                <th class="num">Written Avg</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody id="registerReviewBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Single Receipt Upload + Entry Form -->
+    <section class="workspace-grid">
+      <div class="card upload-card">
+        <div class="card-header">
+          <h2>1. Single Pump Receipt / Meter Photo</h2>
+          <span class="hint-pill">Offline OCR</span>
+        </div>
+
+        <label id="dropZone" class="drop-zone" for="receiptInput">
+          <input id="receiptInput" class="sr-only" type="file" accept="image/*" />
+          <div id="dropPrompt" class="drop-prompt">
+            <div class="upload-icon" aria-hidden="true">📷</div>
+            <p><strong>Click to upload</strong> or drag &amp; drop a slip</p>
+            <span class="muted">Printed pump bill or dispenser meter (JPG, PNG, WEBP)</span>
+          </div>
+          <div id="previewWrap" class="preview-wrap hidden">
+            <img id="receiptPreview" alt="Uploaded fuel receipt preview" />
+            <button id="clearImageBtn" class="icon-btn remove-img" type="button" title="Remove photo">✕</button>
+          </div>
+        </label>
+
+        <div id="ocrStatus" class="ocr-status hidden" role="status" aria-live="polite">
+          <div class="status-row">
+            <span id="ocrStatusText">Reading receipt...</span>
+            <span id="ocrPercent">0%</span>
+          </div>
+          <div class="progress-bar"><div id="ocrProgressFill" class="progress-fill"></div></div>
+        </div>
+
+        <details class="raw-ocr-details" id="rawOcrBox">
+          <summary>View extracted OCR text</summary>
+          <pre id="rawOcrText">No image scanned yet.</pre>
+        </details>
+      </div>
+
+      <!-- Review & Save Card -->
+      <div class="card form-card">
+        <div class="card-header">
+          <h2>2. Verify &amp; Save Single Entry</h2>
+          <button id="useCityRateBtn" class="btn-link" type="button">Apply city rate</button>
+        </div>
+
+        <form id="fuelForm" autocomplete="off">
+          <div class="field category-field">
+            <label>Entry Type</label>
+            <div class="segmented segmented-category" role="radiogroup" aria-label="Entry type">
+              <label class="seg-option">
+                <input type="radio" name="entryCategory" value="vehicle" checked />
+                <span>🚚 Truck / Vehicle</span>
+              </label>
+              <label class="seg-option">
+                <input type="radio" name="entryCategory" value="box" />
+                <span>🛢️ Fuel in Box / Can</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label>Fuel Type</label>
+              <div class="segmented" role="radiogroup" aria-label="Fuel type">
+                <label class="seg-option">
+                  <input type="radio" name="fuelType" value="Diesel" checked />
+                  <span>Diesel</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="fuelType" value="Petrol" />
+                  <span>Petrol</span>
+                </label>
+              </div>
+            </div>
+            <div class="field">
+              <label for="purchaseDate">Date</label>
+              <input id="purchaseDate" type="date" required />
+            </div>
+          </div>
+
+          <div class="form-row three-col">
+            <div class="field">
+              <label for="rateInput">Rate (₹/L)</label>
+              <input id="rateInput" type="number" step="0.01" min="1" max="300" placeholder="101.45" required />
+            </div>
+            <div class="field">
+              <label for="litresInput">Volume (L)</label>
+              <input id="litresInput" type="number" step="0.01" min="0.01" max="5000" placeholder="50.00" required />
+            </div>
+            <div class="field">
+              <label for="amountInput">Total (₹)</label>
+              <input id="amountInput" type="number" step="0.01" min="1" max="500000" placeholder="5072.50" required />
+            </div>
+          </div>
+          <p class="calc-note" id="rateAlert">Enter any two values (Rate, Volume, Total) and the third auto-calculates.</p>
+
+          <div id="vehicleFields">
+            <div class="form-row">
+              <div class="field">
+                <label for="vehicleNumberInput">Truck / Vehicle No. (GNO)</label>
+                <input id="vehicleNumberInput" type="text" placeholder="e.g. 6342 or CG 04 AB 1234" list="vehicleSuggestions" />
+                <datalist id="vehicleSuggestions"></datalist>
+              </div>
+              <div class="field">
+                <label for="odometerInput">Odometer (km)</label>
+                <input id="odometerInput" type="number" step="0.1" min="0" placeholder="e.g. 562031" />
+              </div>
+            </div>
+            <p class="calc-note mileage-preview hidden" id="mileagePreview"></p>
+          </div>
+
+          <div id="boxFields" class="hidden">
+            <div class="form-row">
+              <div class="field">
+                <label for="boxCountInput">No. of Boxes / Cans</label>
+                <input id="boxCountInput" type="number" step="1" min="1" max="500" value="1" />
+              </div>
+              <div class="field">
+                <label for="boxLabelInput">Taken By / Label / Purpose</label>
+                <input id="boxLabelInput" type="text" placeholder="e.g. Petrol Box, Site Gen" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label for="stationInput">Petrol Pump / Brand</label>
+              <input id="stationInput" type="text" placeholder="e.g. Naman PP, IndianOil" list="stationSuggestions" />
+              <datalist id="stationSuggestions">
+                <option value="Naman PP"></option>
+                <option value="IndianOil (IOCL)"></option>
+                <option value="Bharat Petroleum (BPCL)"></option>
+                <option value="Hindustan Petroleum (HPCL)"></option>
+                <option value="Jio-bp"></option>
+                <option value="Nayara Energy"></option>
+                <option value="Shell"></option>
+              </datalist>
+            </div>
+            <div class="field">
+              <label for="notesInput">Driver / Notes</label>
+              <input id="notesInput" type="text" placeholder="e.g. मील बदला, Highway trip" />
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button id="saveEntryBtn" class="btn btn-primary" type="submit">Save Purchase</button>
+            <button id="resetFormBtn" class="btn btn-secondary" type="button">Reset</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- Vehicle / Truck Mileage Average Section -->
+    <section class="card table-card" id="mileageSection">
+      <div class="table-header">
+        <div>
+          <h2>🚚 Truck / Vehicle Average (Mileage)</h2>
+          <p class="muted">Tank-to-tank average computed from odometer readings: Distance ÷ Fuel added after first reading.</p>
+        </div>
+        <span class="hint-pill" id="vehicleCountBadge">0 vehicles tracked</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Truck / Vehicle (GNO)</th>
+              <th>Fuel</th>
+              <th class="num">Fills</th>
+              <th class="num">Last Odo (km)</th>
+              <th class="num">Distance (km)</th>
+              <th class="num">Total Fuel (L)</th>
+              <th class="num">Total Spend (₹)</th>
+              <th class="num">Average (km/L)</th>
+            </tr>
+          </thead>
+          <tbody id="mileageTableBody"></tbody>
+        </table>
+      </div>
+      <div id="mileageEmptyState" class="empty-state">
+        <p>Log at least 2 fills with odometer readings for the same truck/vehicle to see its average (km/L).</p>
+      </div>
+    </section>
+
+    <!-- Fuel Taken in Boxes Section -->
+    <section class="card table-card box-section" id="boxSection">
+      <div class="table-header">
+        <div>
+          <h2>🛢️ Fuel Taken in Boxes / Cans</h2>
+          <p class="muted">Tracked separately from direct tank fills so spare/can fuel never skews truck mileage averages.</p>
+        </div>
+        <div class="box-summary-pills">
+          <span class="mini-pill" id="boxSummaryCount">0 boxes</span>
+          <span class="mini-pill diesel-pill" id="boxSummaryDiesel">Diesel: 0.00 L</span>
+          <span class="mini-pill petrol-pill" id="boxSummaryPetrol">Petrol: 0.00 L</span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Fuel</th>
+              <th class="num">Boxes</th>
+              <th>Taken By / Purpose</th>
+              <th>Station</th>
+              <th>Notes</th>
+              <th class="num">Rate (₹/L)</th>
+              <th class="num">Volume (L)</th>
+              <th class="num">Total (₹)</th>
+              <th class="center">Receipt</th>
+              <th class="center">Action</th>
+            </tr>
+          </thead>
+          <tbody id="boxTableBody"></tbody>
+          <tfoot id="boxTableFoot"></tfoot>
+        </table>
+      </div>
+      <div id="boxEmptyState" class="empty-state">
+        <p>No fuel taken in boxes yet. Switch Entry Type to <strong>“Fuel in Box / Can”</strong> or scan a register page with <code>Petl/Diesel</code> in the GNO column.</p>
+      </div>
+    </section>
+
+    <!-- All Purchase History Table -->
+    <section class="card table-card">
+      <div class="table-header">
+        <div>
+          <h2>All Purchase History</h2>
+          <p class="muted">Combined log of direct truck fills and box purchases. Click a receipt icon to inspect the uploaded photo.</p>
+        </div>
+        <div class="table-controls">
+          <input id="searchInput" type="search" placeholder="Search truck, 6342, box, station..." aria-label="Search purchases" />
+          <select id="filterVehicle" aria-label="Filter by vehicle number">
+            <option value="All">All Vehicles</option>
+          </select>
+          <select id="filterCategory" aria-label="Filter by entry type">
+            <option value="All">All Types</option>
+            <option value="vehicle">Truck / Vehicle</option>
+            <option value="box">Fuel in Boxes</option>
+          </select>
+          <select id="filterFuel" aria-label="Filter by fuel type">
+            <option value="All">All Fuels</option>
+            <option value="Diesel">Diesel</option>
+            <option value="Petrol">Petrol</option>
+          </select>
+          <button id="clearAllBtn" class="btn btn-danger-ghost" type="button">Clear All</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Type</th>
+              <th>Fuel</th>
+              <th>Truck / Label</th>
+              <th>Station</th>
+              <th class="num">Odo / Boxes</th>
+              <th class="num">Rate (₹/L)</th>
+              <th class="num">Volume (L)</th>
+              <th class="num">Total (₹)</th>
+              <th class="num">Trip Avg</th>
+              <th class="center">Receipt</th>
+              <th class="center">Action</th>
+            </tr>
+          </thead>
+          <tbody id="logTableBody"></tbody>
+          <tfoot id="logTableFoot"></tfoot>
+        </table>
+      </div>
+      <div id="emptyState" class="empty-state">
+        <p>No purchases logged yet. Upload a handwritten register page above or enter a bill manually.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Receipt Modal -->
+  <div id="receiptModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Receipt preview">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modalTitle">Receipt Photo</h3>
+        <button id="closeModalBtn" class="icon-btn" type="button" aria-label="Close modal">✕</button>
+      </div>
+      <img id="modalImage" alt="Saved fuel receipt" />
+    </div>
+  </div>
+
+  <!-- AI Settings Modal -->
+  <div id="aiModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="AI handwriting settings">
+    <div class="modal-backdrop" id="aiModalBackdrop"></div>
+    <div class="modal-content modal-sm">
+      <div class="modal-header">
+        <h3>Handwriting AI Settings</h3>
+        <button id="closeAiModalBtn" class="icon-btn" type="button" aria-label="Close settings">✕</button>
+      </div>
+      <p class="muted" style="margin:0;">Enter your <strong>Gemini API Key</strong> to scan handwritten logbook pages accurately. Stored only in this browser (or set <code>GEMINI_API_KEY</code> when launching <code>server.py</code>).</p>
+      <div class="field">
+        <label for="geminiKeyInput">Gemini API Key</label>
+        <input id="geminiKeyInput" type="password" placeholder="AIza..." autocomplete="off" />
+      </div>
+      <p class="muted" id="aiEnvStatus" style="margin:0;"></p>
+      <div class="form-actions">
+        <button id="saveAiKeyBtn" class="btn btn-primary" type="button">Save Key</button>
+        <button id="clearAiKeyBtn" class="btn btn-secondary" type="button">Clear Key</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="app.js?v=8"></script>
+</body>
+</html>
