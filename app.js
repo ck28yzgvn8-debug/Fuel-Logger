@@ -48,6 +48,7 @@
   const syncPill = document.getElementById("syncPill");
   const citySelect = document.getElementById("citySelect");
   const aiSettingsBtn = document.getElementById("aiSettingsBtn");
+  const openPrintBtn = document.getElementById("openPrintBtn");
   const exportCsvBtn = document.getElementById("exportCsvBtn");
 
   // Petrol pump pages & navigation
@@ -59,6 +60,8 @@
   const activePumpUrl = document.getElementById("activePumpUrl");
   const activePumpLitres = document.getElementById("activePumpLitres");
   const activePumpAmount = document.getElementById("activePumpAmount");
+  const activePumpPaid = document.getElementById("activePumpPaid");
+  const activePumpBalance = document.getElementById("activePumpBalance");
   const activePumpRate = document.getElementById("activePumpRate");
   const pumpSummarySection = document.getElementById("pumpSummarySection");
   const pumpCountBadge = document.getElementById("pumpCountBadge");
@@ -162,10 +165,40 @@
   const saveAiKeyBtn = document.getElementById("saveAiKeyBtn");
   const clearAiKeyBtn = document.getElementById("clearAiKeyBtn");
 
+  // Payments to petrol pumps
+  const paymentForm = document.getElementById("paymentForm");
+  const payPumpInput = document.getElementById("payPumpInput");
+  const payDateInput = document.getElementById("payDateInput");
+  const payAmountInput = document.getElementById("payAmountInput");
+  const payModeInput = document.getElementById("payModeInput");
+  const payNotesInput = document.getElementById("payNotesInput");
+  const paySummaryBilled = document.getElementById("paySummaryBilled");
+  const paySummaryPaid = document.getElementById("paySummaryPaid");
+  const paySummaryBalance = document.getElementById("paySummaryBalance");
+  const paymentTableBody = document.getElementById("paymentTableBody");
+  const paymentTableFoot = document.getElementById("paymentTableFoot");
+  const paymentEmptyState = document.getElementById("paymentEmptyState");
+
+  // Print by date modal & printable area
+  const printModal = document.getElementById("printModal");
+  const printModalBackdrop = document.getElementById("printModalBackdrop");
+  const closePrintModalBtn = document.getElementById("closePrintModalBtn");
+  const cancelPrintBtn = document.getElementById("cancelPrintBtn");
+  const printFromDate = document.getElementById("printFromDate");
+  const printToDate = document.getElementById("printToDate");
+  const printPumpSelect = document.getElementById("printPumpSelect");
+  const printIncludeFuel = document.getElementById("printIncludeFuel");
+  const printIncludePayments = document.getElementById("printIncludePayments");
+  const printPreviewSummary = document.getElementById("printPreviewSummary");
+  const runPrintBtn = document.getElementById("runPrintBtn");
+  const printArea = document.getElementById("printArea");
+
   const toast = document.getElementById("toast");
 
   const CUSTOM_PUMPS_KEY = "fuellog_custom_pumps_v1";
+  const PAYMENTS_STORAGE_KEY = "fuellog_india_payments_v1";
   let entries = loadLocalEntries();
+  let payments = loadLocalPayments();
   let customPumps = loadCustomPumps();
   let activePump = parsePumpFromHash();
   let currentReceiptThumb = null;
@@ -221,6 +254,7 @@
     if (activePump) {
       stationInput.value = activePump;
       registerStationInput.value = activePump;
+      payPumpInput.value = activePump;
     }
   }
 
@@ -239,6 +273,7 @@
   // --- Initialization ---
   initCityPicker();
   purchaseDate.value = todayISO();
+  payDateInput.value = todayISO();
   syncCategoryUI();
   syncPumpDefaults();
   render();
@@ -262,8 +297,12 @@
           if (Array.isArray(data.entries)) {
             entries = data.entries;
             saveLocalEntries(entries);
-            render();
           }
+          if (Array.isArray(data.payments)) {
+            payments = data.payments;
+            saveLocalPayments(payments);
+          }
+          render();
         }
       }
     } catch {
@@ -1180,6 +1219,35 @@
     }
   }
 
+  function loadLocalPayments() {
+    try {
+      const raw = localStorage.getItem(PAYMENTS_STORAGE_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveLocalPayments(list) {
+    try {
+      localStorage.setItem(PAYMENTS_STORAGE_KEY, JSON.stringify(list));
+    } catch {}
+  }
+
+  function savePayments() {
+    saveLocalPayments(payments);
+    if (serverOnline) {
+      fetch("/api/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payments }),
+      }).catch(() => {
+        showToast("Payment saved locally — Wi-Fi server sync failed.");
+      });
+    }
+  }
+
   function saveEntries() {
     saveLocalEntries(entries);
     if (serverOnline) {
@@ -1193,26 +1261,210 @@
     }
   }
 
+  // --- Payments to Petrol Pumps ---
+  paymentForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pump = normalizePumpName(payPumpInput.value || activePump || "");
+    const amount = parseFloat(payAmountInput.value);
+    if (!pump || pump === "Unknown Pump") {
+      showToast("Please enter the petrol pump name.");
+      return;
+    }
+    if (!(amount > 0)) {
+      showToast("Please enter a valid payment amount.");
+      return;
+    }
+    const payment = {
+      id: "pay_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      date: payDateInput.value || todayISO(),
+      pump,
+      amount: Number(amount.toFixed(2)),
+      mode: payModeInput.value || "Bank / NEFT",
+      notes: payNotesInput.value.trim(),
+    };
+    payments.unshift(payment);
+    savePayments();
+    render();
+    payAmountInput.value = "";
+    payNotesInput.value = "";
+    payDateInput.value = todayISO();
+    if (activePump) payPumpInput.value = activePump;
+    showToast(`Recorded payment of ${formatINR(payment.amount)} to ${payment.pump}`);
+  });
+
+  // --- Print Report by Date ---
+  function getPrintFiltered() {
+    const from = printFromDate.value || "";
+    const to = printToDate.value || "";
+    const pumpSel = printPumpSelect.value || "All";
+    const pumpKey = pumpSel === "All" ? null : pumpSel.toLowerCase();
+
+    const pEntries = entries
+      .filter((e) => {
+        if (pumpKey && normalizePumpName(e.station).toLowerCase() !== pumpKey) return false;
+        if (from && e.date < from) return false;
+        if (to && e.date > to) return false;
+        return true;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const pPayments = payments
+      .filter((p) => {
+        if (pumpKey && normalizePumpName(p.pump).toLowerCase() !== pumpKey) return false;
+        if (from && p.date < from) return false;
+        if (to && p.date > to) return false;
+        return true;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    return { from, to, pumpSel, pEntries, pPayments };
+  }
+
+  function updatePrintPreviewSummary() {
+    const { pEntries, pPayments } = getPrintFiltered();
+    const totalL = pEntries.reduce((s, e) => s + e.litres, 0);
+    const totalBilled = pEntries.reduce((s, e) => s + e.amount, 0);
+    const totalPaid = pPayments.reduce((s, p) => s + p.amount, 0);
+    const balance = totalBilled - totalPaid;
+    printPreviewSummary.innerHTML =
+      `<strong>${pEntries.length}</strong> fuel entr${pEntries.length === 1 ? "y" : "ies"} (<strong>${totalL.toFixed(2)} L</strong> · <strong>${formatINR(totalBilled)}</strong>)<br>` +
+      `<strong>${pPayments.length}</strong> payment${pPayments.length === 1 ? "" : "s"} (<strong>${formatINR(totalPaid)}</strong>)<br>` +
+      `Period Balance (Billed − Paid): <strong>${formatINR(balance)}</strong>`;
+  }
+
+  function openPrintModal() {
+    const pumpStats = getPumpStats();
+    printPumpSelect.innerHTML = `<option value="All">All Pumps</option>`;
+    pumpStats.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.name;
+      opt.textContent = p.name;
+      printPumpSelect.appendChild(opt);
+    });
+    if (activePump) {
+      const match = [...printPumpSelect.options].find((o) => o.value.toLowerCase() === activePump.toLowerCase());
+      if (match) printPumpSelect.value = match.value;
+    }
+
+    // Default date range to min/max across logged entries & payments (or today)
+    const allDates = [...entries.map((e) => e.date), ...payments.map((p) => p.date)].filter(Boolean).sort();
+    if (!printFromDate.value) printFromDate.value = allDates[0] || todayISO();
+    if (!printToDate.value) printToDate.value = allDates[allDates.length - 1] || todayISO();
+
+    updatePrintPreviewSummary();
+    printModal.classList.remove("hidden");
+  }
+
+  function closePrintModal() {
+    printModal.classList.add("hidden");
+  }
+
+  openPrintBtn.addEventListener("click", openPrintModal);
+  closePrintModalBtn.addEventListener("click", closePrintModal);
+  cancelPrintBtn.addEventListener("click", closePrintModal);
+  printModalBackdrop.addEventListener("click", closePrintModal);
+  [printFromDate, printToDate, printPumpSelect, printIncludeFuel, printIncludePayments].forEach((el) => {
+    el.addEventListener("change", updatePrintPreviewSummary);
+  });
+
+  runPrintBtn.addEventListener("click", () => {
+    const { from, to, pumpSel, pEntries, pPayments } = getPrintFiltered();
+    const totalL = pEntries.reduce((s, e) => s + e.litres, 0);
+    const totalBilled = pEntries.reduce((s, e) => s + e.amount, 0);
+    const totalPaid = pPayments.reduce((s, p) => s + p.amount, 0);
+    const balance = totalBilled - totalPaid;
+    const rangeLabel = (from || "Start") + " to " + (to || "Today");
+
+    let html = `
+      <div class="print-header">
+        <div>
+          <h1>FuelLog India — ${pumpSel === "All" ? "All Petrol Pumps Statement" : escapeHtml(pumpSel)}</h1>
+          <p>Date Range: <strong>${escapeHtml(rangeLabel)}</strong></p>
+        </div>
+        <div style="text-align:right">
+          <p>Printed: ${escapeHtml(todayISO())}</p>
+          <p>State: Chhattisgarh (CG)</p>
+        </div>
+      </div>
+      <div class="print-kpis">
+        <div class="print-kpi"><span>Total Litres</span><strong>${totalL.toFixed(2)} L</strong></div>
+        <div class="print-kpi"><span>Total Billed</span><strong>${formatINR(totalBilled)}</strong></div>
+        <div class="print-kpi"><span>Total Paid</span><strong>${formatINR(totalPaid)}</strong></div>
+        <div class="print-kpi"><span>Balance Due</span><strong>${formatINR(balance)}</strong></div>
+      </div>
+    `;
+
+    if (printIncludeFuel.checked) {
+      html += `<h2>Fuel Purchases (${pEntries.length})</h2>`;
+      if (pEntries.length === 0) {
+        html += `<p class="print-empty">No fuel entries in this date range.</p>`;
+      } else {
+        html += `<table><thead><tr>
+          <th>Date</th><th>Pump</th><th>Type</th><th>Fuel</th><th>Vehicle / Box</th>
+          <th class="num">Odo / Boxes</th><th class="num">Rate (₹)</th><th class="num">Litres (L)</th><th class="num">Amount (₹)</th><th>Notes</th>
+        </tr></thead><tbody>`;
+        pEntries.forEach((e) => {
+          const isBox = (e.category || "vehicle") === "box";
+          const label = isBox ? (e.boxLabel || "Box Fuel") : (e.vehicleNo || "UNASSIGNED");
+          const odoBox = isBox ? `${e.boxCount || 1} box` : (e.odometer ? formatNumber(e.odometer, 0) : "—");
+          html += `<tr>
+            <td>${escapeHtml(e.date)}</td>
+            <td>${escapeHtml(e.station)}</td>
+            <td>${isBox ? "Box" : "Truck"}</td>
+            <td>${escapeHtml(e.fuelType)}</td>
+            <td>${escapeHtml(label)}</td>
+            <td class="num">${odoBox}</td>
+            <td class="num">₹${e.rate.toFixed(2)}</td>
+            <td class="num">${e.litres.toFixed(2)}</td>
+            <td class="num">${formatINR(e.amount)}</td>
+            <td>${escapeHtml(e.notes || "")}</td>
+          </tr>`;
+        });
+        const avgRate = totalL > 0 ? totalBilled / totalL : 0;
+        html += `</tbody><tfoot><tr>
+          <td colspan="6">Complete Total (${pEntries.length} entries)</td>
+          <td class="num">₹${avgRate.toFixed(2)}</td>
+          <td class="num">${totalL.toFixed(2)} L</td>
+          <td class="num">${formatINR(totalBilled)}</td>
+          <td></td>
+        </tr></tfoot></table>`;
+      }
+    }
+
+    if (printIncludePayments.checked) {
+      html += `<h2>Payments Made (${pPayments.length})</h2>`;
+      if (pPayments.length === 0) {
+        html += `<p class="print-empty">No payments recorded in this date range.</p>`;
+      } else {
+        html += `<table><thead><tr>
+          <th>Date</th><th>Petrol Pump</th><th>Mode</th><th>Ref / Notes</th><th class="num">Amount (₹)</th>
+        </tr></thead><tbody>`;
+        pPayments.forEach((p) => {
+          html += `<tr>
+            <td>${escapeHtml(p.date)}</td>
+            <td>${escapeHtml(p.pump)}</td>
+            <td>${escapeHtml(p.mode)}</td>
+            <td>${escapeHtml(p.notes || "—")}</td>
+            <td class="num">${formatINR(p.amount)}</td>
+          </tr>`;
+        });
+        html += `</tbody><tfoot><tr>
+          <td colspan="4">Total Paid (${pPayments.length} payment${pPayments.length === 1 ? "" : "s"})</td>
+          <td class="num">${formatINR(totalPaid)}</td>
+        </tr></tfoot></table>`;
+      }
+    }
+
+    printArea.innerHTML = html;
+    closePrintModal();
+    setTimeout(() => window.print(), 120);
+  });
+
   // --- Render ---
   function getPumpStats() {
     const map = new Map();
-    customPumps.forEach((p) => {
-      const k = normalizePumpName(p);
-      map.set(k.toLowerCase(), {
-        name: k,
-        entries: 0,
-        dieselLitres: 0,
-        dieselAmount: 0,
-        petrolLitres: 0,
-        petrolAmount: 0,
-        boxLitres: 0,
-        totalLitres: 0,
-        totalAmount: 0,
-      });
-    });
-
-    entries.forEach((e) => {
-      const name = normalizePumpName(e.station);
+    const ensure = (rawName) => {
+      const name = normalizePumpName(rawName);
       const key = name.toLowerCase();
       if (!map.has(key)) {
         map.set(key, {
@@ -1225,9 +1477,17 @@
           boxLitres: 0,
           totalLitres: 0,
           totalAmount: 0,
+          totalPaid: 0,
+          balance: 0,
         });
       }
-      const s = map.get(key);
+      return map.get(key);
+    };
+
+    customPumps.forEach((p) => ensure(p));
+
+    entries.forEach((e) => {
+      const s = ensure(e.station);
       s.entries += 1;
       s.totalLitres += e.litres;
       s.totalAmount += e.amount;
@@ -1243,7 +1503,16 @@
       }
     });
 
-    return [...map.values()].sort((a, b) => b.totalAmount - a.totalAmount || a.name.localeCompare(b.name));
+    payments.forEach((p) => {
+      const s = ensure(p.pump);
+      s.totalPaid += Number(p.amount) || 0;
+    });
+
+    map.forEach((s) => {
+      s.balance = s.totalAmount - s.totalPaid;
+    });
+
+    return [...map.values()].sort((a, b) => b.totalAmount - a.totalAmount || b.totalPaid - a.totalPaid || a.name.localeCompare(b.name));
   }
 
   function render() {
@@ -1252,6 +1521,9 @@
     const scopedEntries = activePumpKey
       ? entries.filter((e) => normalizePumpName(e.station).toLowerCase() === activePumpKey)
       : entries;
+    const scopedPayments = activePumpKey
+      ? payments.filter((p) => normalizePumpName(p.pump).toLowerCase() === activePumpKey)
+      : payments;
 
     // Render top Petrol Pump page tabs
     pumpTabs.innerHTML = "";
@@ -1290,11 +1562,15 @@
     if (showBanner) {
       const pLitres = scopedEntries.reduce((s, e) => s + e.litres, 0);
       const pAmount = scopedEntries.reduce((s, e) => s + e.amount, 0);
+      const pPaid = scopedPayments.reduce((s, p) => s + p.amount, 0);
+      const pBal = pAmount - pPaid;
       const pAvg = pLitres > 0 ? pAmount / pLitres : 0;
       activePumpTitle.textContent = `⛽ ${activePump}`;
       activePumpMeta.innerHTML = `${scopedEntries.length} entr${scopedEntries.length === 1 ? "y" : "ies"} · Direct page URL: <code>${escapeHtml(window.location.href)}</code>`;
       activePumpLitres.textContent = `${pLitres.toFixed(2)} L`;
       activePumpAmount.textContent = formatINR(pAmount);
+      activePumpPaid.textContent = formatINR(pPaid);
+      activePumpBalance.textContent = formatINR(pBal);
       activePumpRate.textContent = `₹${pAvg.toFixed(2)}/L`;
     } else {
       pumpCountBadge.textContent = `${pumpStats.length} pump${pumpStats.length === 1 ? "" : "s"}`;
@@ -1302,7 +1578,7 @@
       pumpSummaryFoot.innerHTML = "";
       pumpSummaryEmpty.classList.toggle("hidden", pumpStats.length > 0);
 
-      let gtEntries = 0, gtDL = 0, gtDA = 0, gtPL = 0, gtPA = 0, gtBox = 0, gtL = 0, gtA = 0;
+      let gtEntries = 0, gtDL = 0, gtDA = 0, gtPL = 0, gtPA = 0, gtBox = 0, gtL = 0, gtA = 0, gtPaid = 0, gtBal = 0;
       pumpStats.forEach((p) => {
         gtEntries += p.entries;
         gtDL += p.dieselLitres;
@@ -1312,7 +1588,10 @@
         gtBox += p.boxLitres;
         gtL += p.totalLitres;
         gtA += p.totalAmount;
+        gtPaid += p.totalPaid;
+        gtBal += p.balance;
         const avgR = p.totalLitres > 0 ? p.totalAmount / p.totalLitres : 0;
+        const balClass = p.balance > 0.01 ? "bal-due" : "bal-settled";
         const tr = document.createElement("tr");
         tr.innerHTML = `
           <td><a class="pump-link" href="#pump/${encodeURIComponent(p.name)}">⛽ ${escapeHtml(p.name)}</a></td>
@@ -1324,6 +1603,8 @@
           <td class="num">${p.boxLitres.toFixed(2)}</td>
           <td class="num"><strong>${p.totalLitres.toFixed(2)}</strong></td>
           <td class="num"><strong>${formatINR(p.totalAmount)}</strong></td>
+          <td class="num">${formatINR(p.totalPaid)}</td>
+          <td class="num ${balClass}">${formatINR(p.balance)}</td>
           <td class="num">₹${avgR.toFixed(2)}</td>
           <td class="center"><a class="btn btn-secondary btn-sm" href="#pump/${encodeURIComponent(p.name)}">Open →</a></td>
         `;
@@ -1332,6 +1613,7 @@
 
       if (pumpStats.length > 0) {
         const gtAvg = gtL > 0 ? gtA / gtL : 0;
+        const gtBalClass = gtBal > 0.01 ? "bal-due" : "bal-settled";
         pumpSummaryFoot.innerHTML = `
           <tr>
             <td>Grand Total (All Pumps)</td>
@@ -1343,6 +1625,8 @@
             <td class="num">${gtBox.toFixed(2)}</td>
             <td class="num">${gtL.toFixed(2)} L</td>
             <td class="num">${formatINR(gtA)}</td>
+            <td class="num">${formatINR(gtPaid)}</td>
+            <td class="num ${gtBalClass}">${formatINR(gtBal)}</td>
             <td class="num">₹${gtAvg.toFixed(2)}</td>
             <td class="center">—</td>
           </tr>
@@ -1486,6 +1770,50 @@
         </tr>
       `;
     }
+
+    // Payments table
+    const scopedPaidTotal = scopedPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const scopedBalance = totalSpend - scopedPaidTotal;
+    paySummaryBilled.textContent = `Billed: ${formatINR(totalSpend)}`;
+    paySummaryPaid.textContent = `Paid: ${formatINR(scopedPaidTotal)}`;
+    paySummaryBalance.textContent = `Balance: ${formatINR(scopedBalance)}`;
+    paySummaryBalance.classList.toggle("settled", scopedBalance <= 0.01);
+
+    paymentTableBody.innerHTML = "";
+    paymentTableFoot.innerHTML = "";
+    paymentEmptyState.classList.toggle("hidden", scopedPayments.length > 0);
+
+    scopedPayments.forEach((p) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${escapeHtml(p.date)}</td>
+        <td><a class="pump-link" href="#pump/${encodeURIComponent(normalizePumpName(p.pump))}">${escapeHtml(p.pump)}</a></td>
+        <td><span class="mode-pill">${escapeHtml(p.mode || "Bank / NEFT")}</span></td>
+        <td class="muted">${escapeHtml(p.notes || "—")}</td>
+        <td class="num"><strong>${formatINR(p.amount)}</strong></td>
+        <td class="center"><button class="icon-btn" data-del-pay="${p.id}" title="Delete payment">🗑️</button></td>
+      `;
+      paymentTableBody.appendChild(tr);
+    });
+
+    if (scopedPayments.length > 0) {
+      paymentTableFoot.innerHTML = `
+        <tr>
+          <td colspan="4">Total Paid (${scopedPayments.length} payment${scopedPayments.length === 1 ? "" : "s"})</td>
+          <td class="num">${formatINR(scopedPaidTotal)}</td>
+          <td></td>
+        </tr>
+      `;
+    }
+
+    paymentTableBody.querySelectorAll("[data-del-pay]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        payments = payments.filter((x) => x.id !== btn.dataset.delPay);
+        savePayments();
+        render();
+        showToast("Payment deleted.");
+      });
+    });
 
     // All Purchase History Table
     const q = searchInput.value.trim().toLowerCase();

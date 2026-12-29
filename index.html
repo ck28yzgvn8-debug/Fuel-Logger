@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FuelLog India — Truck Mileage, Box Fuel &amp; Handwritten Log Reader</title>
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -28,6 +28,7 @@
           <select id="citySelect" aria-label="Select Indian city for reference rates"></select>
         </label>
         <button id="aiSettingsBtn" class="btn btn-secondary" type="button">⚙️ AI Key</button>
+        <button id="openPrintBtn" class="btn btn-secondary" type="button">🖨️ Print by Date</button>
         <button id="exportCsvBtn" class="btn btn-secondary" type="button">Export CSV</button>
       </div>
     </div>
@@ -55,8 +56,16 @@
           <strong id="activePumpLitres">0.00 L</strong>
         </div>
         <div class="banner-stat">
-          <span>Complete Total Amount</span>
+          <span>Total Billed</span>
           <strong id="activePumpAmount">₹0.00</strong>
+        </div>
+        <div class="banner-stat">
+          <span>Total Paid</span>
+          <strong id="activePumpPaid">₹0.00</strong>
+        </div>
+        <div class="banner-stat">
+          <span>Balance Due</span>
+          <strong id="activePumpBalance">₹0.00</strong>
         </div>
         <div class="banner-stat">
           <span>Avg Rate</span>
@@ -121,7 +130,9 @@
               <th class="num">Petrol (₹)</th>
               <th class="num">Box Fuel (L)</th>
               <th class="num">Total Litres (L)</th>
-              <th class="num">Total Amount (₹)</th>
+              <th class="num">Total Billed (₹)</th>
+              <th class="num">Paid (₹)</th>
+              <th class="num">Balance (₹)</th>
               <th class="num">Avg Rate</th>
               <th class="center">Page</th>
             </tr>
@@ -415,6 +426,73 @@
       </div>
     </section>
 
+    <!-- Payments to Petrol Pumps Section -->
+    <section class="card table-card payment-section" id="paymentSection">
+      <div class="table-header">
+        <div>
+          <h2>💳 Payments to Petrol Pumps</h2>
+          <p class="muted">Record cash, UPI, bank transfer, or cheque payments to track pending pump balances.</p>
+        </div>
+        <div class="box-summary-pills">
+          <span class="mini-pill" id="paySummaryBilled">Billed: ₹0.00</span>
+          <span class="mini-pill paid-pill" id="paySummaryPaid">Paid: ₹0.00</span>
+          <span class="mini-pill due-pill" id="paySummaryBalance">Balance: ₹0.00</span>
+        </div>
+      </div>
+
+      <form id="paymentForm" class="payment-form" autocomplete="off">
+        <div class="field">
+          <label for="payPumpInput">Petrol Pump</label>
+          <input id="payPumpInput" type="text" placeholder="e.g. Naman PP" list="stationSuggestions" required />
+        </div>
+        <div class="field">
+          <label for="payDateInput">Date</label>
+          <input id="payDateInput" type="date" required />
+        </div>
+        <div class="field">
+          <label for="payAmountInput">Amount (₹)</label>
+          <input id="payAmountInput" type="number" step="0.01" min="1" max="50000000" placeholder="50000" required />
+        </div>
+        <div class="field">
+          <label for="payModeInput">Mode</label>
+          <select id="payModeInput">
+            <option value="Bank / NEFT">Bank / NEFT</option>
+            <option value="UPI">UPI</option>
+            <option value="Cash">Cash</option>
+            <option value="Cheque">Cheque</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="payNotesInput">Ref / Notes</label>
+          <input id="payNotesInput" type="text" placeholder="e.g. UTR / Cheque no." />
+        </div>
+        <div class="field pay-submit-wrap">
+          <button class="btn btn-primary" type="submit">Add Payment</button>
+        </div>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Petrol Pump</th>
+              <th>Mode</th>
+              <th>Ref / Notes</th>
+              <th class="num">Amount (₹)</th>
+              <th class="center">Action</th>
+            </tr>
+          </thead>
+          <tbody id="paymentTableBody"></tbody>
+          <tfoot id="paymentTableFoot"></tfoot>
+        </table>
+      </div>
+      <div id="paymentEmptyState" class="empty-state">
+        <p>No payments recorded yet. Use the form above whenever you pay a petrol pump.</p>
+      </div>
+    </section>
+
     <!-- All Purchase History Table -->
     <section class="card table-card">
       <div class="table-header">
@@ -502,8 +580,47 @@
     </div>
   </div>
 
+  <!-- Print Report by Date Modal -->
+  <div id="printModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Print report by date">
+    <div class="modal-backdrop" id="printModalBackdrop"></div>
+    <div class="modal-content modal-sm">
+      <div class="modal-header">
+        <h3>🖨️ Print Statement by Date</h3>
+        <button id="closePrintModalBtn" class="icon-btn" type="button" aria-label="Close print dialog">✕</button>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="printFromDate">From Date</label>
+          <input id="printFromDate" type="date" />
+        </div>
+        <div class="field">
+          <label for="printToDate">To Date</label>
+          <input id="printToDate" type="date" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="printPumpSelect">Petrol Pump</label>
+        <select id="printPumpSelect">
+          <option value="All">All Pumps</option>
+        </select>
+      </div>
+      <div class="print-checks">
+        <label><input id="printIncludeFuel" type="checkbox" checked /> Include Fuel Purchases</label>
+        <label><input id="printIncludePayments" type="checkbox" checked /> Include Payments Made</label>
+      </div>
+      <div id="printPreviewSummary" class="print-summary-box"></div>
+      <div class="form-actions">
+        <button id="runPrintBtn" class="btn btn-primary" type="button">Print / Save PDF</button>
+        <button id="cancelPrintBtn" class="btn btn-secondary" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Printable Statement (only visible when printing) -->
+  <div id="printArea" class="print-area" aria-hidden="true"></div>
+
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

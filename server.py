@@ -112,10 +112,17 @@ Return ONLY valid JSON with this exact shape:
 def load_data():
     if DATA_FILE.exists():
         try:
-            return json.loads(DATA_FILE.read_text(encoding="utf-8"))
+            data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return {"entries": [], "payments": []}
+            if not isinstance(data.get("entries"), list):
+                data["entries"] = []
+            if not isinstance(data.get("payments"), list):
+                data["payments"] = []
+            return data
         except Exception:
             pass
-    return {"entries": []}
+    return {"entries": [], "payments": []}
 
 
 def save_data(payload):
@@ -247,8 +254,18 @@ class FuelLogHandler(SimpleHTTPRequestHandler):
             entries = payload.get("entries")
             if not isinstance(entries, list):
                 return self._send_json(400, {"error": "entries must be a list"})
-            save_data({"entries": entries})
-            return self._send_json(200, {"ok": True, "count": len(entries)})
+            current = load_data()
+            payments = payload.get("payments") if isinstance(payload.get("payments"), list) else current.get("payments", [])
+            save_data({"entries": entries, "payments": payments})
+            return self._send_json(200, {"ok": True, "count": len(entries), "paymentsCount": len(payments)})
+
+        if self.path == "/api/payments":
+            payments = payload.get("payments")
+            if not isinstance(payments, list):
+                return self._send_json(400, {"error": "payments must be a list"})
+            current = load_data()
+            save_data({"entries": current.get("entries", []), "payments": payments})
+            return self._send_json(200, {"ok": True, "count": len(payments)})
 
         if self.path == "/api/scan-register":
             # Prefer server GEMINI_API_KEY env var so a stale browser key never breaks scanning
