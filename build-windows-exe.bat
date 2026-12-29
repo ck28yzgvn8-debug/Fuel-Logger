@@ -4,6 +4,7 @@ cd /d "%~dp0"
 
 echo ==========================================
 echo   Building Standalone FuelLog-India.exe
+echo   (Includes Payments ^& Print by Date - v9)
 echo ==========================================
 
 where python >nul 2>nul
@@ -14,7 +15,7 @@ if %errorlevel% neq 0 (
 )
 
 python -m pip install --upgrade pyinstaller
-python -m PyInstaller --onefile --name "FuelLog-India" ^
+python -m PyInstaller --clean --noconfirm --onefile --name "FuelLog-India" ^
     --add-data "index.html;." ^
     --add-data "styles.css;." ^
     --add-data "app.js;." ^

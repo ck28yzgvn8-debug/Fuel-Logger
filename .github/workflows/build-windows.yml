@@ -21,9 +21,9 @@ jobs:
       - name: Install PyInstaller
         run: python -m pip install --upgrade pip pyinstaller
 
-      - name: Build FuelLog-India.exe
+      - name: Build FuelLog-India.exe (v9 - Payments & Print by Date)
         run: |
-          python -m PyInstaller --onefile --name "FuelLog-India" `
+          python -m PyInstaller --clean --noconfirm --onefile --name "FuelLog-India" `
             --add-data "index.html;." `
             --add-data "styles.css;." `
             --add-data "app.js;." `
